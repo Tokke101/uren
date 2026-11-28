@@ -28,7 +28,7 @@
   button.edit { background: none; color: var(--fg); padding: 4px 8px; }
   #theme { background: var(--sec); color: var(--fg); font-size: 1.3rem; padding: 8px 12px; }
   label { display: block; margin: 8px 0 4px; }
-  input { font-size: 1rem; padding: 8px; width: 100%; box-sizing: border-box; }
+  input, select { font-size: 1rem; padding: 8px; width: 100%; box-sizing: border-box; }
   table { width: 100%; border-collapse: collapse; font-size: .9rem; margin: 12px 0; }
   td, th { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; }
   #state { margin-bottom: 12px; font-size: 1.1rem; }
@@ -54,7 +54,20 @@
     <label>Notitie <input name="note"></label>
     <button id="submit" style="margin-top:12px">Toevoegen</button>
     <button id="cancel" type="button" class="sec" hidden>Annuleren</button>
+    <button id="saveTpl" type="button" class="sec">Opslaan als sjabloon</button>
   </form>
+</section>
+
+<section>
+  <h2>Sjabloon gebruiken</h2>
+  <p id="tplEmpty">Nog geen sjablonen. Vul hierboven begin, einde, pauze… in en tik op "Opslaan als sjabloon".</p>
+  <div id="tplBox">
+    <label>Sjabloon <select id="tpl"></select></label>
+    <label>Datum <input type="date" id="tplDate"></label>
+    <button id="tplAdd" style="margin-top:12px">Toevoegen</button>
+    <button id="tplDel" type="button" class="sec">Sjabloon verwijderen</button>
+    <p id="tplMsg" role="status"></p>
+  </div>
 </section>
 
 <section>
@@ -74,10 +87,12 @@ const $ = id => document.getElementById(id);
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let entries = load('entries', []);   // [{date, start, end, pause, neut, note}]
 let run = load('run', null);         // lopende registratie: {start, pauseStart, pauseMin}
+let templates = load('templates', []); // [{name, start, end, pause, neut, note}]
 
 function save() {
   try {
     localStorage.setItem('entries', JSON.stringify(entries));
+    localStorage.setItem('templates', JSON.stringify(templates));
     localStorage.setItem('run', JSON.stringify(run));
   } catch { alert('Opslaan mislukt! Exporteer je uren nu naar Excel.'); }
 }
@@ -141,6 +156,42 @@ function startEdit(e) {
   $('form').scrollIntoView({ behavior: 'smooth' });
 }
 $('cancel').onclick = stopEdit;
+
+function renderTpl() {
+  $('tplEmpty').hidden = templates.length > 0;
+  $('tplBox').hidden = templates.length === 0;
+  $('tpl').replaceChildren(...templates.map((t, i) => new Option(`${t.name} (${t.start}–${t.end})`, i)));
+}
+
+$('saveTpl').onclick = () => {
+  const el = $('form').elements;
+  if (!el.start.value || !el.end.value) return alert('Vul eerst minstens begin en einde in.');
+  const t = { start: el.start.value, end: el.end.value, pause: Number(el.pause.value) || 0,
+    neut: Number(el.neut.value) || 0, note: el.note.value };
+  if (worked(t) < 0) return alert('Pauze en neutralisatie samen zijn langer dan de gewerkte tijd.');
+  t.name = prompt('Naam van het sjabloon?', t.start + '–' + t.end)?.trim();
+  if (!t.name) return;
+  templates.push(t); save(); renderTpl();
+  $('tpl').value = templates.length - 1;
+  $('tplMsg').textContent = `Sjabloon "${t.name}" opgeslagen.`;
+};
+
+$('tplAdd').onclick = () => {
+  const t = templates[$('tpl').value], date = $('tplDate').value;
+  if (!date) return alert('Kies eerst een datum.');
+  entries.push({ date, start: t.start, end: t.end, pause: t.pause, neut: t.neut, note: t.note });
+  save();
+  $('month').value = date.slice(0, 7); // toon de maand waarin het net is toegevoegd
+  render();
+  $('tplMsg').textContent = `"${t.name}" toegevoegd op ${date.slice(8)}/${date.slice(5, 7)}.`;
+};
+
+$('tplDel').onclick = () => {
+  const t = templates[$('tpl').value];
+  if (!confirm(`Sjabloon "${t.name}" verwijderen? Je ingevulde uren blijven bestaan.`)) return;
+  templates.splice($('tpl').value, 1); save(); renderTpl();
+  $('tplMsg').textContent = '';
+};
 
 const monthEntries = () => entries
   .map((e, i) => ({ ...e, i }))
@@ -207,6 +258,8 @@ showTheme();
 $('month').value = ymd(new Date()).slice(0, 7);
 $('month').onchange = render;
 stopEdit();
+$('tplDate').value = ymd(new Date());
+renderTpl();
 render();
 
 navigator.storage?.persist?.(); // vraag Chrome de gegevens niet automatisch op te ruimen
