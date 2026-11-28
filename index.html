@@ -25,6 +25,7 @@
   button.big { width: 100%; font-size: 1.4rem; padding: 20px; }
   button.sec { background: var(--sec); color: var(--fg); margin-top: 8px; }
   button.del { background: none; color: var(--del); padding: 4px 8px; }
+  button.edit { background: none; color: var(--fg); padding: 4px 8px; }
   #theme { background: var(--sec); color: var(--fg); font-size: 1.3rem; padding: 8px 12px; }
   label { display: block; margin: 8px 0 4px; }
   input { font-size: 1rem; padding: 8px; width: 100%; box-sizing: border-box; }
@@ -51,7 +52,8 @@
     <label>Pauze (minuten) <input type="number" name="pause" min="0" value="0"></label>
     <label>Neutralisatie tijd (minuten) <input type="number" name="neut" min="0" value="0"></label>
     <label>Notitie <input name="note"></label>
-    <button style="margin-top:12px">Toevoegen</button>
+    <button id="submit" style="margin-top:12px">Toevoegen</button>
+    <button id="cancel" type="button" class="sec" hidden>Annuleren</button>
   </form>
 </section>
 
@@ -120,10 +122,25 @@ $('form').onsubmit = ev => {
   const f = Object.fromEntries(new FormData(ev.target));
   const e = { date: f.date, start: f.start, end: f.end, pause: Number(f.pause) || 0, neut: Number(f.neut) || 0, note: f.note };
   if (worked(e) < 0) return alert('Pauze en neutralisatie samen zijn langer dan de gewerkte tijd.');
-  entries.push(e); save();
-  ev.target.reset(); ev.target.elements.date.value = ymd(new Date());
-  render();
+  if (editing === null) entries.push(e); else entries[editing] = e;
+  save(); stopEdit(); render();
 };
+
+let editing = null; // index in entries van de registratie die in het formulier staat
+function stopEdit() {
+  editing = null;
+  $('form').reset(); $('form').elements.date.value = ymd(new Date());
+  $('submit').textContent = 'Toevoegen'; $('cancel').hidden = true;
+}
+function startEdit(e) {
+  editing = e.i;
+  const el = $('form').elements;
+  for (const k of ['date', 'start', 'end', 'pause', 'note']) el[k].value = e[k];
+  el.neut.value = e.neut || 0;
+  $('submit').textContent = 'Opslaan'; $('cancel').hidden = false;
+  $('form').scrollIntoView({ behavior: 'smooth' });
+}
+$('cancel').onclick = stopEdit;
 
 const monthEntries = () => entries
   .map((e, i) => ({ ...e, i }))
@@ -146,8 +163,12 @@ function render() {
     }
     const del = document.createElement('button');
     del.className = 'del'; del.textContent = '✕'; del.ariaLabel = 'Verwijderen';
-    del.onclick = () => { if (confirm('Deze registratie verwijderen?')) { entries.splice(e.i, 1); save(); render(); } };
-    tr.insertCell().append(del);
+    // stopEdit: na verwijderen verschuiven de indexen, dus een open bewerking klopt niet meer
+    del.onclick = () => { if (confirm('Deze registratie verwijderen?')) { entries.splice(e.i, 1); save(); stopEdit(); render(); } };
+    const edit = document.createElement('button');
+    edit.className = 'edit'; edit.textContent = '✎'; edit.ariaLabel = 'Aanpassen';
+    edit.onclick = () => startEdit(e);
+    tr.insertCell().append(edit, del);
     return tr;
   }));
   $('total').textContent = 'Totaal gewerkt: ' + fmt(list.reduce((s, e) => s + worked(e), 0));
@@ -185,7 +206,7 @@ showTheme();
 
 $('month').value = ymd(new Date()).slice(0, 7);
 $('month').onchange = render;
-$('form').elements.date.value = ymd(new Date());
+stopEdit();
 render();
 
 navigator.storage?.persist?.(); // vraag Chrome de gegevens niet automatisch op te ruimen
