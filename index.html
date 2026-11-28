@@ -26,6 +26,9 @@
   button.sec { background: var(--sec); color: var(--fg); margin-top: 8px; }
   button.del { background: none; color: var(--del); padding: 4px 8px; }
   button.edit { background: none; color: var(--fg); padding: 4px 8px; }
+  #colors { display: flex; flex-wrap: wrap; gap: 8px; }
+  button.swatch { width: 40px; height: 40px; padding: 0; border-radius: 50%; border: 3px solid transparent; }
+  button.swatch[aria-pressed="true"] { border-color: var(--fg); }
   #theme { background: var(--sec); color: var(--fg); font-size: 1.3rem; padding: 8px 12px; }
   label { display: block; margin: 8px 0 4px; }
   input, select { font-size: 1rem; padding: 8px; width: 100%; box-sizing: border-box; }
@@ -63,6 +66,8 @@
   <p id="tplEmpty">Nog geen sjablonen. Vul hierboven begin, einde, pauze… in en tik op "Opslaan als sjabloon".</p>
   <div id="tplBox">
     <label>Sjabloon <select id="tpl"></select></label>
+    <label id="colorsLabel">Kleur in het overzicht</label>
+    <div id="colors" role="group" aria-labelledby="colorsLabel"></div>
     <label>Datum <input type="date" id="tplDate"></label>
     <button id="tplAdd" style="margin-top:12px">Toevoegen</button>
     <button id="tplDel" type="button" class="sec">Sjabloon verwijderen</button>
@@ -87,7 +92,12 @@ const $ = id => document.getElementById(id);
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let entries = load('entries', []);   // [{date, start, end, pause, neut, note}]
 let run = load('run', null);         // lopende registratie: {start, pauseStart, pauseMin}
-let templates = load('templates', []); // [{name, start, end, pause, neut, note}]
+let templates = load('templates', []); // [{id, name, color, start, end, pause, neut, note}]
+const COLORS = { Rood: '#ef4444', Oranje: '#f97316', Geel: '#eab308', Groen: '#22c55e',
+  Turkoois: '#14b8a6', Blauw: '#3b82f6', Paars: '#8b5cf6', Roze: '#ec4899' };
+const nextColor = () => Object.values(COLORS)[templates.length % 8];
+// sjablonen van vóór de kleurfunctie hebben nog geen id/kleur
+templates.forEach((t, i) => { t.id ??= Date.now() + i; t.color ??= Object.values(COLORS)[i % 8]; });
 
 function save() {
   try {
@@ -137,7 +147,9 @@ $('form').onsubmit = ev => {
   const f = Object.fromEntries(new FormData(ev.target));
   const e = { date: f.date, start: f.start, end: f.end, pause: Number(f.pause) || 0, neut: Number(f.neut) || 0, note: f.note };
   if (worked(e) < 0) return alert('Pauze en neutralisatie samen zijn langer dan de gewerkte tijd.');
-  if (editing === null) entries.push(e); else entries[editing] = e;
+  // bij aanpassen het sjabloon (en dus de kleur) van de registratie behouden
+  if (editing === null) entries.push(e);
+  else entries[editing] = { ...e, tpl: entries[editing].tpl, color: entries[editing].color };
   save(); stopEdit(); render();
 };
 
@@ -161,25 +173,39 @@ function renderTpl() {
   $('tplEmpty').hidden = templates.length > 0;
   $('tplBox').hidden = templates.length === 0;
   $('tpl').replaceChildren(...templates.map((t, i) => new Option(`${t.name} (${t.start}–${t.end})`, i)));
+  renderColors();
 }
+
+function renderColors() {
+  const t = templates[$('tpl').value];
+  $('colors').replaceChildren(...Object.entries(COLORS).map(([name, c]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'swatch'; b.style.background = c;
+    b.ariaLabel = name; b.ariaPressed = String(t?.color === c);
+    b.onclick = () => { if (!t) return; t.color = c; save(); renderColors(); render(); };
+    return b;
+  }));
+}
+$('tpl').onchange = renderColors;
 
 $('saveTpl').onclick = () => {
   const el = $('form').elements;
   if (!el.start.value || !el.end.value) return alert('Vul eerst minstens begin en einde in.');
-  const t = { start: el.start.value, end: el.end.value, pause: Number(el.pause.value) || 0,
-    neut: Number(el.neut.value) || 0, note: el.note.value };
+  const t = { id: Date.now(), color: nextColor(), start: el.start.value, end: el.end.value,
+    pause: Number(el.pause.value) || 0, neut: Number(el.neut.value) || 0, note: el.note.value };
   if (worked(t) < 0) return alert('Pauze en neutralisatie samen zijn langer dan de gewerkte tijd.');
   t.name = prompt('Naam van het sjabloon?', t.start + '–' + t.end)?.trim();
   if (!t.name) return;
   templates.push(t); save(); renderTpl();
-  $('tpl').value = templates.length - 1;
-  $('tplMsg').textContent = `Sjabloon "${t.name}" opgeslagen.`;
+  $('tpl').value = templates.length - 1; renderColors();
+  $('tplMsg').textContent = `Sjabloon "${t.name}" opgeslagen. Kies hierboven eventueel een andere kleur.`;
 };
 
 $('tplAdd').onclick = () => {
   const t = templates[$('tpl').value], date = $('tplDate').value;
   if (!date) return alert('Kies eerst een datum.');
-  entries.push({ date, start: t.start, end: t.end, pause: t.pause, neut: t.neut, note: t.note });
+  // color als reserve voor als het sjabloon later verwijderd wordt
+  entries.push({ date, start: t.start, end: t.end, pause: t.pause, neut: t.neut, note: t.note, tpl: t.id, color: t.color });
   save();
   $('month').value = date.slice(0, 7); // toon de maand waarin het net is toegevoegd
   render();
@@ -211,6 +237,11 @@ function render() {
     const tr = document.createElement('tr');
     for (const t of [e.date.slice(8) + '/' + e.date.slice(5, 7), e.start + '–' + e.end, e.pause + 'm', (e.neut || 0) + 'm', fmt(worked(e))]) {
       tr.insertCell().textContent = t;
+    }
+    const color = templates.find(t => t.id === e.tpl)?.color ?? e.color;
+    if (color) {
+      tr.style.background = `color-mix(in srgb, ${color} 22%, transparent)`;
+      tr.cells[0].style.borderLeft = '6px solid ' + color;
     }
     const del = document.createElement('button');
     del.className = 'del'; del.textContent = '✕'; del.ariaLabel = 'Verwijderen';
