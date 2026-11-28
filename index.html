@@ -40,7 +40,6 @@
   <div id="state"></div>
   <button id="startStop" class="big"></button>
   <button id="pause" class="big sec"></button>
-  <button id="neut" class="big sec"></button>
 </section>
 
 <section>
@@ -50,8 +49,8 @@
     <label>Begin <input type="time" name="start" required></label>
     <label>Einde <input type="time" name="end" required></label>
     <label>Pauze (minuten) <input type="number" name="pause" min="0" value="0"></label>
-    <label>Notitie <input name="note"></label>
     <label>Neutralisatie tijd (minuten) <input type="number" name="neut" min="0" value="0"></label>
+    <label>Notitie <input name="note"></label>
     <button style="margin-top:12px">Toevoegen</button>
   </form>
 </section>
@@ -72,7 +71,7 @@
 const $ = id => document.getElementById(id);
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let entries = load('entries', []);   // [{date, start, end, pause, neut, note}]
-let run = load('run', null);         // lopende registratie: {start, pauseStart, pauseMin, neutStart, neutMin}
+let run = load('run', null);         // lopende registratie: {start, pauseStart, pauseMin}
 
 function save() {
   try {
@@ -97,33 +96,24 @@ console.assert(worked({ start: '22:00', end: '06:00', pause: 0 }) === 480, 'nach
 console.assert(fmt(485) === '8:05', 'fmt');
 console.assert(worked({ start: '08:00', end: '17:00', pause: 30, neut: 30 }) === 480, 'neutralisatie');
 
-// pauze ('pause') en neutralisatie ('neut') zijn tellers binnen de lopende registratie
-function stopTimer(k) {
-  if (!run[k + 'Start']) return;
-  run[k + 'Min'] = (run[k + 'Min'] || 0) + minutesSince(run[k + 'Start']);
-  run[k + 'Start'] = null;
-}
-function toggle(k) {
-  const busy = run[k + 'Start'];
-  stopTimer('pause'); stopTimer('neut'); // nooit twee tellers tegelijk
-  if (!busy) run[k + 'Start'] = new Date().toISOString();
-  save(); render();
-}
-
 $('startStop').onclick = () => {
   if (!run) {
-    run = { start: new Date().toISOString(), pauseStart: null, pauseMin: 0, neutStart: null, neutMin: 0 };
+    run = { start: new Date().toISOString(), pauseStart: null, pauseMin: 0 };
   } else {
-    stopTimer('pause'); stopTimer('neut');
+    if (run.pauseStart) run.pauseMin += minutesSince(run.pauseStart);
     const s = new Date(run.start);
-    entries.push({ date: ymd(s), start: hm(s), end: hm(new Date()), pause: run.pauseMin, neut: run.neutMin || 0, note: '' });
+    // neutralisatie wordt altijd manueel ingevuld, dus 0 bij start/stop
+    entries.push({ date: ymd(s), start: hm(s), end: hm(new Date()), pause: run.pauseMin, neut: 0, note: '' });
     run = null;
   }
   save(); render();
 };
 
-$('pause').onclick = () => toggle('pause');
-$('neut').onclick = () => toggle('neut');
+$('pause').onclick = () => {
+  if (run.pauseStart) { run.pauseMin += minutesSince(run.pauseStart); run.pauseStart = null; }
+  else run.pauseStart = new Date().toISOString();
+  save(); render();
+};
 
 $('form').onsubmit = ev => {
   ev.preventDefault();
@@ -144,10 +134,8 @@ function render() {
   $('startStop').textContent = run ? 'Stop' : 'Start';
   $('pause').hidden = !run;
   $('pause').textContent = run?.pauseStart ? 'Pauze beëindigen' : 'Pauze';
-  $('neut').hidden = !run;
-  $('neut').textContent = run?.neutStart ? 'Neutralisatie beëindigen' : 'Neutralisatie';
   $('state').textContent = run
-    ? (run.pauseStart ? 'In pauze' : run.neutStart ? 'In neutralisatie' : 'Aan het werk') + ' sinds ' + hm(new Date(run.start))
+    ? (run.pauseStart ? 'In pauze' : 'Aan het werk') + ' sinds ' + hm(new Date(run.start))
     : 'Niet gestart';
 
   const list = monthEntries();
