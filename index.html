@@ -7,23 +7,34 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#1d4ed8">
+<script>
+  // vóór de CSS laden, zodat het scherm niet eerst wit flitst
+  try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+</script>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0 auto; padding: 16px; max-width: 600px; background: #f5f5f5; color: #111; }
-  section { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
-  h1 { margin: 0 0 16px; } h2 { margin: 0 0 8px; font-size: 1.2rem; }
+  :root { --bg: #f5f5f5; --card: #fff; --fg: #111; --line: #eee; --sec: #e5e7eb; --del: #b91c1c; color-scheme: light; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #111827; --card: #1f2937; --fg: #f3f4f6; --line: #374151; --sec: #374151; --del: #f87171; color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --bg: #111827; --card: #1f2937; --fg: #f3f4f6; --line: #374151; --sec: #374151; --del: #f87171; color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; margin: 0 auto; padding: 16px; max-width: 600px; background: var(--bg); color: var(--fg); }
+  section { background: var(--card); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  h1 { margin: 0; } h2 { margin: 0 0 8px; font-size: 1.2rem; }
   button { font-size: 1rem; padding: 12px 16px; border: 0; border-radius: 8px; background: #1d4ed8; color: #fff; }
   button.big { width: 100%; font-size: 1.4rem; padding: 20px; }
-  button.sec { background: #e5e7eb; color: #111; margin-top: 8px; }
-  button.del { background: none; color: #b91c1c; padding: 4px 8px; }
+  button.sec { background: var(--sec); color: var(--fg); margin-top: 8px; }
+  button.del { background: none; color: var(--del); padding: 4px 8px; }
+  #theme { background: var(--sec); color: var(--fg); font-size: 1.3rem; padding: 8px 12px; }
   label { display: block; margin: 8px 0 4px; }
   input { font-size: 1rem; padding: 8px; width: 100%; box-sizing: border-box; }
   table { width: 100%; border-collapse: collapse; font-size: .9rem; margin: 12px 0; }
-  td, th { padding: 6px 4px; border-bottom: 1px solid #eee; text-align: left; }
+  td, th { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; }
   #state { margin-bottom: 12px; font-size: 1.1rem; }
 </style>
 </head>
 <body>
-<h1>Uren</h1>
+<header><h1>Uren</h1><button id="theme"></button></header>
 
 <section>
   <div id="state"></div>
@@ -153,6 +164,19 @@ $('export').onclick = () => {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), $('month').value);
   XLSX.writeFile(wb, `uren-${$('month').value}.xlsx`);
 };
+
+const isDark = () => getComputedStyle(document.documentElement).colorScheme === 'dark';
+function showTheme() {
+  $('theme').textContent = isDark() ? '☀️' : '🌙';
+  $('theme').ariaLabel = isDark() ? 'Dagmodus' : 'Nachtmodus';
+}
+$('theme').onclick = () => {
+  const t = isDark() ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('theme', t); } catch {}
+  showTheme();
+};
+showTheme();
 
 $('month').value = ymd(new Date()).slice(0, 7);
 $('month').onchange = render;
