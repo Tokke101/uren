@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Uren</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#1d4ed8">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0 auto; padding: 16px; max-width: 600px; background: #f5f5f5; color: #111; }
+  section { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  h1 { margin: 0 0 16px; } h2 { margin: 0 0 8px; font-size: 1.2rem; }
+  button { font-size: 1rem; padding: 12px 16px; border: 0; border-radius: 8px; background: #1d4ed8; color: #fff; }
+  button.big { width: 100%; font-size: 1.4rem; padding: 20px; }
+  button.sec { background: #e5e7eb; color: #111; margin-top: 8px; }
+  button.del { background: none; color: #b91c1c; padding: 4px 8px; }
+  label { display: block; margin: 8px 0 4px; }
+  input { font-size: 1rem; padding: 8px; width: 100%; box-sizing: border-box; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; margin: 12px 0; }
+  td, th { padding: 6px 4px; border-bottom: 1px solid #eee; text-align: left; }
+  #state { margin-bottom: 12px; font-size: 1.1rem; }
+</style>
+</head>
+<body>
+<h1>Uren</h1>
+
+<section>
+  <div id="state"></div>
+  <button id="startStop" class="big"></button>
+  <button id="pause" class="big sec"></button>
+</section>
+
+<section>
+  <h2>Manueel invullen</h2>
+  <form id="form">
+    <label>Datum <input type="date" name="date" required></label>
+    <label>Begin <input type="time" name="start" required></label>
+    <label>Einde <input type="time" name="end" required></label>
+    <label>Pauze (minuten) <input type="number" name="pause" min="0" value="0"></label>
+    <label>Notitie <input name="note"></label>
+    <button style="margin-top:12px">Toevoegen</button>
+  </form>
+</section>
+
+<section>
+  <h2>Maandoverzicht</h2>
+  <input type="month" id="month">
+  <table>
+    <thead><tr><th>Datum</th><th>Van–tot</th><th>Pauze</th><th>Gewerkt</th><th></th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p id="total"></p>
+  <button id="export">Exporteer naar Excel</button>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+let entries = load('entries', []);   // [{date, start, end, pause, note}]
+let run = load('run', null);         // lopende registratie: {start, pauseStart, pauseMin}
+
+function save() {
+  try {
+    localStorage.setItem('entries', JSON.stringify(entries));
+    localStorage.setItem('run', JSON.stringify(run));
+  } catch { alert('Opslaan mislukt! Exporteer je uren nu naar Excel.'); }
+}
+
+const pad = n => String(n).padStart(2, '0');
+const hm = d => pad(d.getHours()) + ':' + pad(d.getMinutes());
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const fmt = m => Math.floor(m / 60) + ':' + pad(m % 60);
+// einde vóór begin = dienst over middernacht.
+// shortcut: diensten langer dan 24u kloppen niet, upgrade als dat ooit voorkomt
+const worked = e => (toMin(e.end) - toMin(e.start) + 1440) % 1440 - e.pause;
+const minutesSince = iso => Math.round((Date.now() - new Date(iso)) / 60000);
+
+console.assert(worked({ start: '08:00', end: '16:30', pause: 30 }) === 480, 'dagdienst');
+console.assert(worked({ start: '22:00', end: '06:00', pause: 0 }) === 480, 'nachtdienst');
+console.assert(fmt(485) === '8:05', 'fmt');
+
+$('startStop').onclick = () => {
+  if (!run) {
+    run = { start: new Date().toISOString(), pauseStart: null, pauseMin: 0 };
+  } else {
+    if (run.pauseStart) run.pauseMin += minutesSince(run.pauseStart);
+    const s = new Date(run.start);
+    entries.push({ date: ymd(s), start: hm(s), end: hm(new Date()), pause: run.pauseMin, note: '' });
+    run = null;
+  }
+  save(); render();
+};
+
+$('pause').onclick = () => {
+  if (run.pauseStart) { run.pauseMin += minutesSince(run.pauseStart); run.pauseStart = null; }
+  else run.pauseStart = new Date().toISOString();
+  save(); render();
+};
+
+$('form').onsubmit = ev => {
+  ev.preventDefault();
+  const f = Object.fromEntries(new FormData(ev.target));
+  const e = { date: f.date, start: f.start, end: f.end, pause: Number(f.pause) || 0, note: f.note };
+  if (worked(e) < 0) return alert('De pauze is langer dan de gewerkte tijd.');
+  entries.push(e); save();
+  ev.target.reset(); ev.target.elements.date.value = ymd(new Date());
+  render();
+};
+
+const monthEntries = () => entries
+  .map((e, i) => ({ ...e, i }))
+  .filter(e => e.date.startsWith($('month').value))
+  .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+
+function render() {
+  $('startStop').textContent = run ? 'Stop' : 'Start';
+  $('pause').hidden = !run;
+  $('pause').textContent = run?.pauseStart ? 'Pauze beëindigen' : 'Pauze';
+  $('state').textContent = run
+    ? (run.pauseStart ? 'In pauze' : 'Aan het werk') + ' sinds ' + hm(new Date(run.start))
+    : 'Niet gestart';
+
+  const list = monthEntries();
+  $('rows').replaceChildren(...list.map(e => {
+    const tr = document.createElement('tr');
+    for (const t of [e.date.slice(8) + '/' + e.date.slice(5, 7), e.start + '–' + e.end, e.pause + 'm', fmt(worked(e))]) {
+      tr.insertCell().textContent = t;
+    }
+    const del = document.createElement('button');
+    del.className = 'del'; del.textContent = '✕'; del.ariaLabel = 'Verwijderen';
+    del.onclick = () => { if (confirm('Deze registratie verwijderen?')) { entries.splice(e.i, 1); save(); render(); } };
+    tr.insertCell().append(del);
+    return tr;
+  }));
+  $('total').textContent = 'Totaal gewerkt: ' + fmt(list.reduce((s, e) => s + worked(e), 0));
+}
+
+$('export').onclick = () => {
+  const list = monthEntries();
+  if (!list.length) return alert('Geen uren in deze maand.');
+  if (typeof XLSX === 'undefined') return alert('Excel-module niet geladen. Open de app één keer met internet.');
+  const rows = list.map(e => ({
+    Datum: e.date, Begin: e.start, Einde: e.end, 'Pauze (min)': e.pause,
+    'Gewerkt (u:mm)': fmt(worked(e)), 'Gewerkt (uren)': +(worked(e) / 60).toFixed(2), Notitie: e.note,
+  }));
+  const tot = list.reduce((s, e) => s + worked(e), 0);
+  rows.push({ Datum: 'Totaal', 'Pauze (min)': list.reduce((s, e) => s + e.pause, 0),
+    'Gewerkt (u:mm)': fmt(tot), 'Gewerkt (uren)': +(tot / 60).toFixed(2) });
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), $('month').value);
+  XLSX.writeFile(wb, `uren-${$('month').value}.xlsx`);
+};
+
+$('month').value = ymd(new Date()).slice(0, 7);
+$('month').onchange = render;
+$('form').elements.date.value = ymd(new Date());
+render();
+
+navigator.storage?.persist?.(); // vraag Chrome de gegevens niet automatisch op te ruimen
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
