@@ -266,14 +266,17 @@ $('export').onclick = () => {
   const list = monthEntries();
   if (!list.length) return alert('Geen uren in deze maand.');
   if (typeof XLSX === 'undefined') return alert('Excel-module niet geladen. Open de app één keer met internet.');
+  const wage = Number($('wage').value) || 0; // kolom Verdiend alleen als er een uurloon is
   const rows = list.map(e => ({
     Datum: e.date, Begin: e.start, Einde: e.end, 'Pauze (min)': e.pause, 'Neutralisatie (min)': e.neut || 0,
-    'Gewerkt (u:mm)': fmt(worked(e)), 'Gewerkt (uren)': +(worked(e) / 60).toFixed(2), Notitie: e.note,
+    'Gewerkt (u:mm)': fmt(worked(e)), 'Gewerkt (uren)': +(worked(e) / 60).toFixed(2),
+    ...(wage && { 'Verdiend (€)': earned(worked(e), wage) }), Notitie: e.note,
   }));
   const tot = list.reduce((s, e) => s + worked(e), 0);
   rows.push({ Datum: 'Totaal', 'Pauze (min)': list.reduce((s, e) => s + e.pause, 0),
     'Neutralisatie (min)': list.reduce((s, e) => s + (e.neut || 0), 0),
-    'Gewerkt (u:mm)': fmt(tot), 'Gewerkt (uren)': +(tot / 60).toFixed(2) });
+    'Gewerkt (u:mm)': fmt(tot), 'Gewerkt (uren)': +(tot / 60).toFixed(2),
+    ...(wage && { 'Verdiend (€)': earned(tot, wage) }) });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), $('month').value);
   XLSX.writeFile(wb, `uren-${$('month').value}.xlsx`);
