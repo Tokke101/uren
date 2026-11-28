@@ -40,6 +40,7 @@
   <div id="state"></div>
   <button id="startStop" class="big"></button>
   <button id="pause" class="big sec"></button>
+  <button id="neut" class="big sec"></button>
 </section>
 
 <section>
@@ -50,6 +51,7 @@
     <label>Einde <input type="time" name="end" required></label>
     <label>Pauze (minuten) <input type="number" name="pause" min="0" value="0"></label>
     <label>Notitie <input name="note"></label>
+    <label>Neutralisatie tijd (minuten) <input type="number" name="neut" min="0" value="0"></label>
     <button style="margin-top:12px">Toevoegen</button>
   </form>
 </section>
@@ -58,7 +60,7 @@
   <h2>Maandoverzicht</h2>
   <input type="month" id="month">
   <table>
-    <thead><tr><th>Datum</th><th>Van–tot</th><th>Pauze</th><th>Gewerkt</th><th></th></tr></thead>
+    <thead><tr><th>Datum</th><th>Van–tot</th><th>Pauze</th><th>Neutr.</th><th>Gewerkt</th><th></th></tr></thead>
     <tbody id="rows"></tbody>
   </table>
   <p id="total"></p>
@@ -69,8 +71,8 @@
 <script>
 const $ = id => document.getElementById(id);
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
-let entries = load('entries', []);   // [{date, start, end, pause, note}]
-let run = load('run', null);         // lopende registratie: {start, pauseStart, pauseMin}
+let entries = load('entries', []);   // [{date, start, end, pause, neut, note}]
+let run = load('run', null);         // lopende registratie: {start, pauseStart, pauseMin, neutStart, neutMin}
 
 function save() {
   try {
@@ -86,36 +88,48 @@ const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m;
 const fmt = m => Math.floor(m / 60) + ':' + pad(m % 60);
 // einde vóór begin = dienst over middernacht.
 // shortcut: diensten langer dan 24u kloppen niet, upgrade als dat ooit voorkomt
-const worked = e => (toMin(e.end) - toMin(e.start) + 1440) % 1440 - e.pause;
+// neut || 0: registraties van vóór de neutralisatie-functie hebben dat veld niet
+const worked = e => (toMin(e.end) - toMin(e.start) + 1440) % 1440 - e.pause - (e.neut || 0);
 const minutesSince = iso => Math.round((Date.now() - new Date(iso)) / 60000);
 
 console.assert(worked({ start: '08:00', end: '16:30', pause: 30 }) === 480, 'dagdienst');
 console.assert(worked({ start: '22:00', end: '06:00', pause: 0 }) === 480, 'nachtdienst');
 console.assert(fmt(485) === '8:05', 'fmt');
+console.assert(worked({ start: '08:00', end: '17:00', pause: 30, neut: 30 }) === 480, 'neutralisatie');
+
+// pauze ('pause') en neutralisatie ('neut') zijn tellers binnen de lopende registratie
+function stopTimer(k) {
+  if (!run[k + 'Start']) return;
+  run[k + 'Min'] = (run[k + 'Min'] || 0) + minutesSince(run[k + 'Start']);
+  run[k + 'Start'] = null;
+}
+function toggle(k) {
+  const busy = run[k + 'Start'];
+  stopTimer('pause'); stopTimer('neut'); // nooit twee tellers tegelijk
+  if (!busy) run[k + 'Start'] = new Date().toISOString();
+  save(); render();
+}
 
 $('startStop').onclick = () => {
   if (!run) {
-    run = { start: new Date().toISOString(), pauseStart: null, pauseMin: 0 };
+    run = { start: new Date().toISOString(), pauseStart: null, pauseMin: 0, neutStart: null, neutMin: 0 };
   } else {
-    if (run.pauseStart) run.pauseMin += minutesSince(run.pauseStart);
+    stopTimer('pause'); stopTimer('neut');
     const s = new Date(run.start);
-    entries.push({ date: ymd(s), start: hm(s), end: hm(new Date()), pause: run.pauseMin, note: '' });
+    entries.push({ date: ymd(s), start: hm(s), end: hm(new Date()), pause: run.pauseMin, neut: run.neutMin || 0, note: '' });
     run = null;
   }
   save(); render();
 };
 
-$('pause').onclick = () => {
-  if (run.pauseStart) { run.pauseMin += minutesSince(run.pauseStart); run.pauseStart = null; }
-  else run.pauseStart = new Date().toISOString();
-  save(); render();
-};
+$('pause').onclick = () => toggle('pause');
+$('neut').onclick = () => toggle('neut');
 
 $('form').onsubmit = ev => {
   ev.preventDefault();
   const f = Object.fromEntries(new FormData(ev.target));
-  const e = { date: f.date, start: f.start, end: f.end, pause: Number(f.pause) || 0, note: f.note };
-  if (worked(e) < 0) return alert('De pauze is langer dan de gewerkte tijd.');
+  const e = { date: f.date, start: f.start, end: f.end, pause: Number(f.pause) || 0, neut: Number(f.neut) || 0, note: f.note };
+  if (worked(e) < 0) return alert('Pauze en neutralisatie samen zijn langer dan de gewerkte tijd.');
   entries.push(e); save();
   ev.target.reset(); ev.target.elements.date.value = ymd(new Date());
   render();
@@ -130,14 +144,16 @@ function render() {
   $('startStop').textContent = run ? 'Stop' : 'Start';
   $('pause').hidden = !run;
   $('pause').textContent = run?.pauseStart ? 'Pauze beëindigen' : 'Pauze';
+  $('neut').hidden = !run;
+  $('neut').textContent = run?.neutStart ? 'Neutralisatie beëindigen' : 'Neutralisatie';
   $('state').textContent = run
-    ? (run.pauseStart ? 'In pauze' : 'Aan het werk') + ' sinds ' + hm(new Date(run.start))
+    ? (run.pauseStart ? 'In pauze' : run.neutStart ? 'In neutralisatie' : 'Aan het werk') + ' sinds ' + hm(new Date(run.start))
     : 'Niet gestart';
 
   const list = monthEntries();
   $('rows').replaceChildren(...list.map(e => {
     const tr = document.createElement('tr');
-    for (const t of [e.date.slice(8) + '/' + e.date.slice(5, 7), e.start + '–' + e.end, e.pause + 'm', fmt(worked(e))]) {
+    for (const t of [e.date.slice(8) + '/' + e.date.slice(5, 7), e.start + '–' + e.end, e.pause + 'm', (e.neut || 0) + 'm', fmt(worked(e))]) {
       tr.insertCell().textContent = t;
     }
     const del = document.createElement('button');
@@ -154,11 +170,12 @@ $('export').onclick = () => {
   if (!list.length) return alert('Geen uren in deze maand.');
   if (typeof XLSX === 'undefined') return alert('Excel-module niet geladen. Open de app één keer met internet.');
   const rows = list.map(e => ({
-    Datum: e.date, Begin: e.start, Einde: e.end, 'Pauze (min)': e.pause,
+    Datum: e.date, Begin: e.start, Einde: e.end, 'Pauze (min)': e.pause, 'Neutralisatie (min)': e.neut || 0,
     'Gewerkt (u:mm)': fmt(worked(e)), 'Gewerkt (uren)': +(worked(e) / 60).toFixed(2), Notitie: e.note,
   }));
   const tot = list.reduce((s, e) => s + worked(e), 0);
   rows.push({ Datum: 'Totaal', 'Pauze (min)': list.reduce((s, e) => s + e.pause, 0),
+    'Neutralisatie (min)': list.reduce((s, e) => s + (e.neut || 0), 0),
     'Gewerkt (u:mm)': fmt(tot), 'Gewerkt (uren)': +(tot / 60).toFixed(2) });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), $('month').value);
